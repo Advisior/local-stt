@@ -19,7 +19,9 @@ from .engine_factory import build_engine
 from .prompt import PromptRefresher
 from .formatter import fix_transcription_errors, format_paragraphs
 from .engines import STTEngine
-from .errors import EngineError, HotkeyError, RecorderError
+from .daemon_stages import REPETITIVE_HINT, WAKEUP_HINT, DictationStagesMixin, dictation_id_of
+from .dictation_log import DictationLog
+from .errors import EngineError, HotkeyError, RecorderError, RepetitiveOutputError
 from .hotkey import HotkeyListener
 from .keyboard import output_text
 from .recorder import AudioRecorder, RecorderConfig
@@ -31,7 +33,7 @@ from .undo import UndoTracker
 from .window import get_active_window, WindowInfo
 
 
-class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin):
+class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStagesMixin):
     """Main daemon that coordinates all STT components."""
 
     def __init__(self, config: Optional[Config] = None):
@@ -64,6 +66,9 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin):
         )
         self._transcribe_thread: Optional[threading.Thread] = None
         self._logger = logging.getLogger(__name__)
+        # Stage lines and stall watchdog (#85 AC-1, AC-2)
+        self._dictation_log = DictationLog()
+        self._dictation_id: Optional[str] = None
 
     def _init_components(self) -> bool:
         """Initialize all components.
@@ -144,6 +149,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin):
                     "Unhandled error in transcription worker, thread kept alive", exc
                 )
                 self._overlay_send("CANCEL")
+                self._dictation_log.end(dictation_id_of(item), "error")
             finally:
                 self._transcribing = False
 
@@ -157,40 +163,49 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin):
         self._logger.error("%s (%s)\n%s", message, type(exc).__name__, frames)
 
     def _process_transcription(self, item) -> None:
-        """Process a single transcription item from the queue."""
-        audio, window_info = item
+        """Process one queue item: (audio, window_info[, dictation id])."""
+        audio, window_info = item[0], item[1]
+        dictation_id = dictation_id_of(item)
         if not self._engine:
             return
+        self._dictation_log.mark(dictation_id, "transcribe_start")
 
         rms = np.sqrt(np.mean(audio**2))
         db = 20 * np.log10(max(rms, 1e-10))
         duration_s = len(audio) / self.config.sample_rate
         if db < self.config.min_audio_db:
-            # Short + quiet = mic wakeup artifact, not a real recording.
-            # Auto-restart recording so the user can just keep talking.
+            # Short + quiet = mic wakeup artifact, not a real recording. It
+            # used to restart the recording silently, which looked like a
+            # hang (#85 AC-3): end the dictation and say why instead.
             if duration_s < 1.5:
                 self._logger.info(
-                    "Mic wakeup artifact (%.1fs, %.1f dB) — auto-restarting recording",
+                    "Mic wakeup artifact (%.1fs, %.1f dB) — dictation discarded",
                     duration_s, db,
                 )
-                # Re-trigger recording start on a short delay
-                threading.Timer(0.1, self._on_recording_start).start()
+                self._discard(dictation_id, "mic_wakeup", WAKEUP_HINT)
                 return
             self._logger.info(
                 "Skipping: audio too quiet (%.1f dB < %.1f dB threshold)",
                 db, self.config.min_audio_db,
             )
             self._overlay_send("CANCEL")
+            self._dictation_log.end(dictation_id, "too_quiet")
             return
 
         self._logger.info("Transcribing audio (%d samples, %.1f dB)...", len(audio), db)
         try:
             self._prompt.refresh(self._engine)  # reloads corrections and vocabulary
             text = self._engine.transcribe(audio, self.config.sample_rate)
+        except RepetitiveOutputError:
+            self._dictation_log.mark(dictation_id, "transcribe_end")
+            self._discard(dictation_id, "repetitive", REPETITIVE_HINT)
+            return
         except Exception as exc:
             self._log_error_without_message("Transcription failed", exc)
             self._overlay_send("CANCEL")
+            self._dictation_log.end(dictation_id, "failed")
             return
+        self._dictation_log.mark(dictation_id, "transcribe_end")
 
         text = text.strip()
         if not text:
@@ -198,6 +213,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin):
             if self.config.sound_effects:
                 play_sound("warning")
             self._overlay_send("CANCEL")
+            self._dictation_log.end(dictation_id, "no_speech")
             return
 
         text = fix_transcription_errors(text, self.config.corrections)
@@ -210,6 +226,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin):
         private = history.private_mode_active()
         start = self._undo.begin_insert() if self._undo else None
         inserted = output_text(text, window_info, self.config, private=private)
+        self._dictation_log.mark(dictation_id, "output_done")
         if not inserted:
             self._logger.warning("Failed to output transcription")
             done = "HINT Could not insert text"  # never claim words that did not arrive
@@ -223,6 +240,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin):
         else:
             self._append_history(text, self._last_duration_s, db)
         self._overlay_send(done)
+        self._dictation_log.end(dictation_id, "inserted" if inserted else "output_failed")
 
     def _append_history(self, text: str, duration_s: float, db: float) -> None:
         """Append transcription to history file, keeping last 100 entries."""
@@ -281,6 +299,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin):
             self._last_start_attempt = now
 
             self._recording = True
+            self._dictation_id = self._dictation_log.begin()
             # Play start sound BEFORE muting so it's audible
             if self.config.sound_effects:
                 play_sound("start")
@@ -294,15 +313,20 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin):
             # Start recording
             if self._recorder and self._recorder.start():
                 self._logger.info("Recording started")
+                self._dictation_log.mark(self._dictation_id, "capture_started")
                 self._overlay_send(self._overlay_recording_command())
             else:
                 self._recording = False
                 self._report_no_input()
+                self._dictation_log.end(self._dictation_id, "no_input")
 
     def _on_recording_stop(self):
         """Called when recording should stop."""
         audio = None
         window_info = None
+        dictation_id = self._dictation_id
+        if self._recording:  # before the lock, so a held lock shows as a stall
+            self._dictation_log.mark(dictation_id, "hotkey_stop")
         with self._lock:
             if not self._recording:
                 return
@@ -319,12 +343,14 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin):
                     elapsed, self.config.min_recording_seconds,
                 )
                 self._overlay_send("CANCEL")
+                self._dictation_log.end(dictation_id, "too_short")
                 threading.Timer(0.3, self._on_recording_start).start()
                 return
 
             # Stop recording
             if self._recorder:
                 audio = self._recorder.stop()
+            self._dictation_log.mark(dictation_id, "capture_stopped")
             window_info = self._original_window
 
             self._last_stop_time = time.time()
@@ -336,10 +362,11 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin):
         # Transcribe outside the lock
         if audio is not None and len(audio) > 0:
             try:
-                self._transcribe_queue.put_nowait((audio, window_info))
+                self._transcribe_queue.put_nowait((audio, window_info, dictation_id))
             except queue.Full:
                 self._logger.warning("Dropping transcription; queue is full")
                 self._overlay_send("CANCEL")
+                self._dictation_log.end(dictation_id, "dropped")
         else:
             # No audio captured — common cause: wrong default input device,
             # disconnected mic, or PaMacCore stream error. Logged so the
@@ -352,6 +379,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin):
             self._overlay_send("CANCEL")
             if self.config.sound_effects:
                 play_sound("warning")
+            self._dictation_log.end(dictation_id, "no_audio")
             self._reopen_after_empty_recording()
 
     def _check_max_recording_time(self) -> None:
@@ -402,6 +430,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin):
         if not self._hotkey.start():
             self._logger.error("Failed to start hotkey listener")
             raise SystemExit(1)
+        self._start_stall_watchdog()
 
         self._running = True
 

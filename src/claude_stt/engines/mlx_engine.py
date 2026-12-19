@@ -9,6 +9,7 @@ from typing import Optional
 import numpy as np
 
 from .. import hf_cache
+from ..errors import RepetitiveOutputError
 
 _mlx_whisper_available = False
 
@@ -117,9 +118,11 @@ class MLXWhisperEngine:
                 self._logger.warning(
                     "Repetitive output detected (likely CPU load), discarding transcription"
                 )
-                return ""
+                raise RepetitiveOutputError()
 
             return text
+        except RepetitiveOutputError:
+            raise  # the daemon shows the discard in the overlay (#85 AC-4)
         except Exception:
             self._logger.exception("MLX Whisper transcription failed")
             return ""

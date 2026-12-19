@@ -23,3 +23,10 @@ class ConfigError(STTError):
 
 class DaemonError(STTError):
     """Daemon lifecycle error."""
+
+
+class RepetitiveOutputError(STTError):
+    """The engine produced a repetition loop and discarded it (#85 AC-4).
+
+    Carries no text: the transcript must not reach daemon.log.
+    """
