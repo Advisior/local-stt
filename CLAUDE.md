@@ -59,7 +59,8 @@ Transcription runs in a dedicated worker thread to avoid blocking the hotkey lis
 
 ## Version Bumps
 
-Update version in three files:
+Update version in four files, then run `bash scripts/check-versions.sh`:
 - `pyproject.toml`
+- `src/claude_stt/__init__.py` (`__version__`; `build-runtime` fails if it differs)
 - `.claude-plugin/plugin.json`
 - `.claude-plugin/marketplace.json`
