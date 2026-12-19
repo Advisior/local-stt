@@ -11,8 +11,8 @@ from . import history
 
 
 class OverlayMixin:
-    """Needs config, _recorder, _hotkey, _lock, _logger, _restore_system_audio
-    from STTDaemon. Owns the overlay subprocess and the ``_recording`` flag,
+    """Needs config, _recorder, _hotkey, _lock, _logger, _restore_system_audio,
+    _dictation_log and _dictation_id from STTDaemon. Owns the overlay subprocess and the ``_recording`` flag,
     which keeps the listener's Esc cancel armed exactly while recording."""
 
     _overlay_proc: Optional[subprocess.Popen] = None
@@ -78,10 +78,14 @@ class OverlayMixin:
         with self._lock:
             if not self._recording:
                 return
+            dictation_id = self._dictation_id  # a start after the lock gets its own id
+            self._dictation_log.mark(dictation_id, "cancel")  # before stop(): stall limit
             self._recording = False
             if self.config.mute_on_record:
                 self._restore_system_audio()
             if self._recorder:
                 self._recorder.stop()
+            self._dictation_log.mark(dictation_id, "capture_stopped")
         self._logger.info("Recording cancelled")
         self._overlay_send("CANCEL")
+        self._dictation_log.end(dictation_id, "cancelled")  # #85 AC-1

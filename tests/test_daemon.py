@@ -340,13 +340,15 @@ class AudioRecoveryTests(unittest.TestCase):
         d._on_recording_stop()
         d._recorder.reopen.assert_not_called()
 
-    def test_ac9_given_a_too_short_recording_when_it_stops_then_skipped_and_restarted(self):
+    def test_ac9_given_a_too_short_recording_when_it_stops_then_discarded_without_restart(self):
+        # #85 replaces the old auto restart: a silent restart looked like a hang.
         d = self._daemon(min_recording_seconds=1.0)
         self._recording(d, elapsed=0.2)
         with mock.patch("claude_stt.daemon_service.threading.Timer") as timer:
             d._on_recording_stop()
-        timer.assert_called_once_with(0.3, d._on_recording_start)
-        d._recorder.stop.assert_not_called()
+        timer.assert_not_called()
+        d._recorder.stop.assert_called_once_with()
+        self.assertTrue(d._transcribe_queue.empty())
         d._recorder.reopen.assert_not_called()
 
     def _poll(self, d, device_ids, step=2.0):

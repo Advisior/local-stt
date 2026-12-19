@@ -7,6 +7,7 @@ import logging
 import numpy as np
 
 from .. import hf_cache
+from ..errors import RepetitiveOutputError
 
 _parakeet_available = False
 
@@ -101,11 +102,14 @@ class ParakeetEngine:
                 self._logger.warning(
                     "Repetitive output detected, discarding transcription"
                 )
-                return ""
+                raise RepetitiveOutputError()
 
             return text
-        except Exception:
-            self._logger.exception("Parakeet transcription failed")
+        except RepetitiveOutputError:
+            raise  # the daemon shows the discard in the overlay (#85 AC-4)
+        except Exception as exc:
+            # Type only: the message can carry recognized text (#47 AC-13).
+            self._logger.error("Parakeet transcription failed (%s)", type(exc).__name__)
             return ""
 
     @staticmethod

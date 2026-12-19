@@ -3,7 +3,6 @@
 import logging
 import os
 import platform
-import queue
 import threading
 from dataclasses import dataclass
 from typing import Callable, Optional
@@ -19,6 +18,7 @@ except Exception as exc:
 
 from .errors import HotkeyError
 from .hotkey_darwin import MacInterceptMixin
+from .hotkey_events import HotkeyEventQueue
 
 RECORD = "record"
 
@@ -90,11 +90,7 @@ class HotkeyListener(MacInterceptMixin):
         self._own_pid = os.getpid()
         self._lock = threading.Lock()
         self._logger = logging.getLogger(__name__)
-        self._event_queue: "queue.Queue[Optional[tuple[str, Optional[Callable[[], None]]]]]" = (
-            queue.Queue(maxsize=8)
-        )
-        self._worker_thread: Optional[threading.Thread] = None
-        self._worker_stop = threading.Event()
+        self._events = HotkeyEventQueue()
 
         if not _PYNPUT_AVAILABLE:
             message = "pynput unavailable; hotkeys cannot be registered"
@@ -253,38 +249,18 @@ class HotkeyListener(MacInterceptMixin):
         return "+".join(normalized_parts)
 
     def _ensure_worker(self) -> None:
-        if self._worker_thread and self._worker_thread.is_alive():
-            return
-        self._worker_stop.clear()
-        self._worker_thread = threading.Thread(
-            target=self._event_worker,
-            name="claude-stt-hotkey-worker",
-            daemon=True,
-        )
-        self._worker_thread.start()
-
-    def _event_worker(self) -> None:
-        while not self._worker_stop.is_set():
-            try:
-                item = self._event_queue.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            if item is None:
-                return
-            label, callback = item
-            if not callback:
-                continue
-            try:
-                callback()
-            except Exception:
-                self._logger.exception("Hotkey callback failed: %s", label)
+        self._events.ensure_running()
 
     def _enqueue_event(self, label: str, callback: Optional[Callable[[], None]]) -> None:
-        self._ensure_worker()
-        try:
-            self._event_queue.put_nowait((label, callback))
-        except queue.Full:
-            self._logger.warning("Dropping hotkey event '%s'; queue full", label)
+        self._events.put(label, callback)
+
+    def busy(self) -> Optional[tuple[str, float]]:
+        """(event label, seconds) of the hotkey callback running now (#85 AC-5)."""
+        return self._events.busy()
+
+    def received_at(self) -> Optional[float]:
+        """time.monotonic() at which the running hotkey event arrived (#85 AC-1)."""
+        return self._events.received_at()
 
     def _normalize_key(self, key) -> Optional[object]:
         """Normalize a key to a comparable form."""
@@ -479,16 +455,7 @@ class HotkeyListener(MacInterceptMixin):
                 for binding in self._bindings:
                     binding.active = False
             self._is_recording = False
-        self._worker_stop.set()
-        try:
-            self._event_queue.put_nowait(None)
-        except queue.Full:
-            pass
-        if self._worker_thread:
-            self._worker_thread.join(timeout=1.0)
-            if self._worker_thread.is_alive():
-                self._logger.warning("Hotkey worker did not exit cleanly")
-            self._worker_thread = None
+        self._events.stop()
 
     def is_running(self) -> bool:
         """Check if listener is running."""

@@ -18,8 +18,8 @@ _logger = logging.getLogger(__name__)
 
 class AudioRecoveryMixin:
     """Needs config, _recorder, _recording, _record_start_time,
-    _last_duration_s, _lock, _transcribe_queue, _restore_system_audio and
-    _overlay_send from STTDaemon."""
+    _last_duration_s, _lock, _transcribe_queue, _restore_system_audio,
+    _overlay_send, _dictation_log and _dictation_id from STTDaemon."""
 
     _default_input_id: Optional[int] = None
     _next_default_input_check: float = 0.0
@@ -43,15 +43,21 @@ class AudioRecoveryMixin:
                 return
             self._recording = False
             self._last_duration_s = time.time() - self._record_start_time
+            dictation_id = self._dictation_id
+            self._dictation_log.mark(dictation_id, "stream_lost")  # stop has a stall limit
             audio = self._recorder.stop()
+            self._dictation_log.mark(dictation_id, "capture_stopped")
             window_info = self._original_window
             self._report_no_input()
         # Audio captured before the drop still gets transcribed.
         if audio is not None and len(audio) > 0:
             try:
-                self._transcribe_queue.put_nowait((audio, window_info))
+                self._transcribe_queue.put_nowait((audio, window_info, dictation_id))
             except queue.Full:
                 _logger.warning("Dropping transcription; queue is full")
+                self._dictation_log.end(dictation_id, "dropped")
+        else:
+            self._dictation_log.end(dictation_id, "no_input")
 
     def _reopen_after_empty_recording(self) -> None:
         """AC-4: rebind the stream so the next recording uses the current input."""
