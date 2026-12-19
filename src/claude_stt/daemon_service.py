@@ -185,12 +185,14 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
                     "Mic wakeup artifact (%.1fs, %.1f dB) — dictation discarded",
                     duration_s, db,
                 )
+                self._dictation_log.mark(dictation_id, "transcribe_end")
                 self._discard(dictation_id, "mic_wakeup", WAKEUP_HINT)
                 return
             self._logger.info(
                 "Skipping: audio too quiet (%.1f dB < %.1f dB threshold)",
                 db, self.config.min_audio_db,
             )
+            self._dictation_log.mark(dictation_id, "transcribe_end")
             self._discard(dictation_id, "too_quiet", TOO_QUIET_HINT)
             return
 

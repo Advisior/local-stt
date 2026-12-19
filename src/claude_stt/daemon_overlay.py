@@ -85,6 +85,7 @@ class OverlayMixin:
                 self._restore_system_audio()
             if self._recorder:
                 self._recorder.stop()
+            self._dictation_log.mark(dictation_id, "capture_stopped")
         self._logger.info("Recording cancelled")
         self._overlay_send("CANCEL")
         self._dictation_log.end(dictation_id, "cancelled")  # #85 AC-1

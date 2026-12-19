@@ -200,6 +200,8 @@ def analyse(lines: Iterable[str], since: date, until: date) -> Stats:
         elif event in _TRANSCRIPTION_END and transcribing_since is not None:
             stats.derived["transcription"].append(_ms(stamp - transcribing_since))
             transcribing_since = None
+        elif event == "transcription_drop" and stops:
+            stops.pop()  # the dropped recording never reaches the worker
         elif event == "daemon_start":
             stops.clear()
             transcribing_since = None
