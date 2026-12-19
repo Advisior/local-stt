@@ -175,3 +175,20 @@ class HangRateTests(unittest.TestCase):
         stats = stt_report.analyse(_LEGACY_LOG.splitlines(), date(2026, 12, 12), date(2026, 12, 18))
         self.assertEqual(stats.counts["repetitive_discard"], 1)
         self.assertEqual(stats.counts["repetitive_silent"], 1)
+
+
+_ACROSS_SINCE_LOG = f"""\
+2026-12-20 23:59:58,000 {_DS}: Dictation stage=hotkey_start id=ab12 dur_ms=0
+2026-12-21 00:00:04,000 WARNING claude_stt.engines.mlx_engine: Repetitive output detected (likely CPU load), discarding transcription
+2026-12-21 00:00:04,000 {_DS}: Dictation stage=end id=ab12 outcome=repetitive total_ms=6000
+"""
+
+
+class RangeEdgeTests(unittest.TestCase):
+    def test_ac7_given_a_dictation_starting_before_since_when_its_repetitive_discard_is_shown_then_not_silent(self):
+        """AC-7: given hotkey_start before --since, when the end line says outcome=repetitive, then not silent."""
+        stats = stt_report.analyse(
+            _ACROSS_SINCE_LOG.splitlines(), date(2026, 12, 21), date(2026, 12, 21)
+        )
+        self.assertEqual(stats.counts["repetitive_discard"], 1)
+        self.assertEqual(stats.counts["repetitive_silent"], 0)

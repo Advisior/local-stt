@@ -64,9 +64,9 @@ _PICKUP = {"transcribing", "wakeup_restart", "wakeup_discard", "too_quiet"}
 _TRANSCRIPTION_END = {"transcribed", "no_speech", "repetitive_discard", "transcription_failed"}
 # A dictation the user sees nothing for.
 _DROPS = ("hotkey_drop_start", "hotkey_drop_stop", "hotkey_drop_other", "transcription_drop")
-# A repetitive discard was silent until #85 AC-4; one inside a stage-tracked
-# dictation shows its reason in the overlay and is counted as repetitive_silent
-# only without one.
+# A repetitive discard was silent until #85 AC-4. Since then the daemon follows
+# it with an end line outcome=repetitive and shows the reason in the overlay;
+# a discard without that end line counts as repetitive_silent.
 _SILENT = ("wakeup_restart", "too_short_restart", "repetitive_silent") + _DROPS
 _AUTO_RESTARTS = ("wakeup_restart", "too_short_restart")
 
@@ -138,6 +138,7 @@ def analyse(lines: Iterable[str], since: date, until: date) -> Stats:
     open_ids: set[str] = set()
     stalled_ids: set[str] = set()
     idless_stalls = 0
+    repetitive_pending = 0  # discard lines not yet matched by an end line
 
     for line in lines:
         parsed = _LINE.match(line)
@@ -160,6 +161,8 @@ def analyse(lines: Iterable[str], since: date, until: date) -> Stats:
             elif stage == "end":
                 open_ids.discard(dictation_id)
                 outcomes[outcome] += 1
+                if outcome == "repetitive" and repetitive_pending:
+                    repetitive_pending -= 1
             if stage in _STAGE_INTERVAL and dur_ms is not None:
                 stats.staged[_STAGE_INTERVAL[stage]].append(int(dur_ms))
             continue
@@ -171,8 +174,8 @@ def analyse(lines: Iterable[str], since: date, until: date) -> Stats:
             else:
                 stalled_ids.add(match.group(2))
             continue
-        if event == "repetitive_discard" and not open_ids:
-            stats.counts["repetitive_silent"] += 1
+        if event == "repetitive_discard":
+            repetitive_pending += 1
 
         stats.counts[event] += 1
         stats.per_day[day][event] += 1
@@ -194,6 +197,7 @@ def analyse(lines: Iterable[str], since: date, until: date) -> Stats:
     stats.outcomes = dict(outcomes)
     stats.unfinished = len(open_ids)
     stats.stalled_dictations = len(stalled_ids) + idless_stalls
+    stats.counts["repetitive_silent"] = repetitive_pending
     return stats
 
 

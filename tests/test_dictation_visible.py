@@ -129,6 +129,15 @@ class VisibleReasonTests(unittest.TestCase):
         self.assertNotIn("auto-restarting", text)
         self.assertIn(f"stage=end id={did} outcome=too_short", text)
 
+    def test_ac1_given_a_too_short_recording_when_it_stops_then_capture_stopped_before_end(self):
+        """AC-1: given a too short recording, when the recorder stops, then capture_stopped precedes the end line."""
+        d = _daemon(min_recording_seconds=1.0)
+        with self.assertLogs("claude_stt.dictation_log", "INFO") as logs:
+            _start(d)
+            d._on_recording_stop()
+        stages = [line.split("stage=")[1].split()[0] for line in logs.output]
+        self.assertEqual(stages[-2:], ["capture_stopped", "end"])
+
     def test_ac3_given_too_quiet_audio_when_processed_then_the_overlay_says_why(self):
         """AC-3: given long audio below min_audio_db, when processed, then the overlay names the reason."""
         d = _daemon()

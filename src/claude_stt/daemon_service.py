@@ -344,6 +344,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
                 # Used to restart silently, which looked like a hang (#85).
                 if self._recorder:
                     self._recorder.stop()
+                self._dictation_log.mark(dictation_id, "capture_stopped")
                 self._discard(dictation_id, "too_short", TOO_SHORT_HINT)
                 return
 
