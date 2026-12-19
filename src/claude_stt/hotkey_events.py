@@ -1,9 +1,9 @@
 """Hotkey event queue and its worker thread (#85 AC-5).
 
 Hotkey callbacks run one after another on a worker thread, so the listener
-thread never blocks. A full queue drops new events, except ``stop``: a
-dropped stop leaves a recording running with nobody holding the key, which
-looks like a hang. ``busy()`` tells a watchdog how long the current callback
+thread never blocks. A full queue drops new events, except ``stop`` and
+``cancel``: either one dropped leaves a recording running with nobody holding
+the key, which looks like a hang. ``busy()`` tells a watchdog how long the current callback
 has been running, so a blocked worker can be logged as a stall. Each event
 keeps the time it arrived: ``received_at()`` gives it to the running callback,
 so time spent queued behind a blocked callback is not lost (#85 AC-1).
@@ -18,7 +18,9 @@ import time
 from typing import Callable, Optional
 
 MAX_PENDING = 8
-NEVER_DROPPED = frozenset({"stop"})
+# A dropped stop or cancel leaves the recording running after the listener
+# already cleared its recording flag.
+NEVER_DROPPED = frozenset({"stop", "cancel"})
 
 _logger = logging.getLogger(__name__)
 

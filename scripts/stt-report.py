@@ -5,7 +5,8 @@
 
 Prints numbers and event type names only, never a log message: every line is
 matched against fixed patterns and reduced to its event type, timestamp and
-numeric fields. Standard library only.
+numeric fields. Standard library plus the daemon's config module for the
+default log path.
 
 Two sources of stage latency:
   derived  from the log lines every daemon version writes (recording length,
@@ -25,7 +26,17 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Iterable, Optional
 
-DEFAULT_LOG = Path.home() / ".claude" / "plugins" / "claude-stt" / "daemon.log"
+
+
+def default_log() -> Path:
+    """daemon.log in the daemon's config dir, honouring overrides and legacy."""
+    try:
+        from claude_stt.config import Config
+    except ImportError:  # run without the package installed
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+        from claude_stt.config import Config
+    return Config.get_config_dir() / "daemon.log"
+
 
 _LINE = re.compile(
     r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),(\d{3}) [A-Z]+ [\w.]+: (.*)$"
@@ -266,11 +277,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--since", type=date.fromisoformat, required=True)
     parser.add_argument("--until", type=date.fromisoformat, required=True)
-    parser.add_argument("--log", type=Path, default=DEFAULT_LOG)
+    parser.add_argument("--log", type=Path, help="default: daemon.log in the config dir")
     args = parser.parse_args(argv)
     if args.since > args.until:
         parser.error("--since must not be after --until")
-    with args.log.open(encoding="utf-8", errors="replace") as handle:
+    log = args.log or default_log()
+    with log.open(encoding="utf-8", errors="replace") as handle:
         stats = analyse(handle, args.since, args.until)
     print(render(stats, args.since, args.until))
     return 0

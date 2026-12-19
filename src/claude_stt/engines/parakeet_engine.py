@@ -107,8 +107,9 @@ class ParakeetEngine:
             return text
         except RepetitiveOutputError:
             raise  # the daemon shows the discard in the overlay (#85 AC-4)
-        except Exception:
-            self._logger.exception("Parakeet transcription failed")
+        except Exception as exc:
+            # Type only: the message can carry recognized text (#47 AC-13).
+            self._logger.error("Parakeet transcription failed (%s)", type(exc).__name__)
             return ""
 
     @staticmethod

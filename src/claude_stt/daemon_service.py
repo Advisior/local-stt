@@ -225,7 +225,6 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
         private = history.private_mode_active()
         start = self._undo.begin_insert() if self._undo else None
         inserted = output_text(text, window_info, self.config, private=private)
-        self._dictation_log.mark(dictation_id, "output_done")
         if not inserted:
             self._logger.warning("Failed to output transcription")
             done = "HINT Could not insert text"  # never claim words that did not arrive
@@ -239,6 +238,8 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
         else:
             self._append_history(text, self._last_duration_s, db)
         self._overlay_send(done)
+        # After undo, history and overlay, so the output stall limit covers them.
+        self._dictation_log.mark(dictation_id, "output_done")
         self._dictation_log.end(dictation_id, "inserted" if inserted else "output_failed")
 
     def _append_history(self, text: str, duration_s: float, db: float) -> None:

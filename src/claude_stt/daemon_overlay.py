@@ -75,11 +75,11 @@ class OverlayMixin:
 
     def _on_recording_cancel(self) -> None:
         """Esc while recording (AC-8): drop the audio, no transcription, no history."""
-        if self._recording:  # before the lock and stop(), so a hang shows as a stall (#85)
-            self._dictation_log.mark(self._dictation_id, "cancel")
         with self._lock:
             if not self._recording:
                 return
+            dictation_id = self._dictation_id  # a start after the lock gets its own id
+            self._dictation_log.mark(dictation_id, "cancel")  # before stop(): stall limit
             self._recording = False
             if self.config.mute_on_record:
                 self._restore_system_audio()
@@ -87,4 +87,4 @@ class OverlayMixin:
                 self._recorder.stop()
         self._logger.info("Recording cancelled")
         self._overlay_send("CANCEL")
-        self._dictation_log.end(self._dictation_id, "cancelled")  # #85 AC-1
+        self._dictation_log.end(dictation_id, "cancelled")  # #85 AC-1
