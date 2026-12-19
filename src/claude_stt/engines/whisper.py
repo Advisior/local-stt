@@ -96,6 +96,7 @@ class WhisperEngine:
             segments, _info = self._model.transcribe(audio, **transcribe_kwargs)
             text = " ".join(segment.text.strip() for segment in segments)
             return text.strip()
-        except Exception:
-            self._logger.exception("Whisper transcription failed")
+        except Exception as exc:
+            # Type only: the message can carry recognized text (#47 AC-13).
+            self._logger.error("Whisper transcription failed (%s)", type(exc).__name__)
             return ""

@@ -13,6 +13,9 @@ REPETITIVE_HINT = "HINT Discarded: repeated words. Try again."
 TOO_SHORT_HINT = "HINT Discarded: recording too short. Try again."
 TOO_QUIET_HINT = "HINT Discarded: too quiet. Check the microphone."
 NO_SPEECH_HINT = "HINT No speech detected. Try again."
+QUEUE_FULL_HINT = "HINT Discarded: still busy with the last dictation."
+NO_AUDIO_HINT = "HINT No audio recorded. Check the microphone."
+FAILED_HINT = "HINT Transcription failed. Try again."
 STALL_CHECK_SECONDS = 0.25
 
 

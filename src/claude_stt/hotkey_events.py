@@ -15,6 +15,7 @@ import logging
 import queue
 import threading
 import time
+import traceback
 from typing import Callable, Optional
 
 MAX_PENDING = 8
@@ -88,7 +89,9 @@ class HotkeyEventQueue:
             self._busy = (label, time.monotonic(), received)
             try:
                 callback()
-            except Exception:
-                _logger.exception("Hotkey callback failed: %s", label)
+            except Exception as exc:
+                # Type and frames only: an undo error can carry inserted text (#47 AC-13).
+                frames = "".join(traceback.format_tb(exc.__traceback__))
+                _logger.error("Hotkey callback failed: %s (%s)\n%s", label, type(exc).__name__, frames)
             finally:
                 self._busy = None

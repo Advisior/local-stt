@@ -20,7 +20,8 @@ from .prompt import PromptRefresher
 from .formatter import fix_transcription_errors, format_paragraphs
 from .engines import STTEngine
 from .daemon_stages import (
-    NO_SPEECH_HINT, REPETITIVE_HINT, TOO_QUIET_HINT, TOO_SHORT_HINT, WAKEUP_HINT,
+    FAILED_HINT, NO_AUDIO_HINT, NO_SPEECH_HINT, QUEUE_FULL_HINT, REPETITIVE_HINT,
+    TOO_QUIET_HINT, TOO_SHORT_HINT, WAKEUP_HINT,
     DictationStagesMixin, dictation_id_of,
 )
 from .dictation_log import DictationLog
@@ -151,8 +152,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
                 self._log_error_without_message(
                     "Unhandled error in transcription worker, thread kept alive", exc
                 )
-                self._overlay_send("CANCEL")
-                self._dictation_log.end(dictation_id_of(item), "error")
+                self._discard(dictation_id_of(item), "error", FAILED_HINT)
             finally:
                 self._transcribing = False
 
@@ -204,8 +204,8 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
             return
         except Exception as exc:
             self._log_error_without_message("Transcription failed", exc)
-            self._overlay_send("CANCEL")
-            self._dictation_log.end(dictation_id, "failed")
+            self._dictation_log.mark(dictation_id, "transcribe_end")
+            self._discard(dictation_id, "failed", FAILED_HINT)
             return
         self._dictation_log.mark(dictation_id, "transcribe_end")
 
@@ -367,8 +367,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
                 self._transcribe_queue.put_nowait((audio, window_info, dictation_id))
             except queue.Full:
                 self._logger.warning("Dropping transcription; queue is full")
-                self._overlay_send("CANCEL")
-                self._dictation_log.end(dictation_id, "dropped")
+                self._discard(dictation_id, "dropped", QUEUE_FULL_HINT)
         else:
             # No audio captured — common cause: wrong default input device,
             # disconnected mic, or PaMacCore stream error. Logged so the
@@ -378,10 +377,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
                 "check default input device",
                 self._last_duration_s,
             )
-            self._overlay_send("CANCEL")
-            if self.config.sound_effects:
-                play_sound("warning")
-            self._dictation_log.end(dictation_id, "no_audio")
+            self._discard(dictation_id, "no_audio", NO_AUDIO_HINT)
             self._reopen_after_empty_recording()
 
     def _check_max_recording_time(self) -> None:
