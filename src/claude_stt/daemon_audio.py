@@ -43,8 +43,9 @@ class AudioRecoveryMixin:
                 return
             self._recording = False
             self._last_duration_s = time.time() - self._record_start_time
-            audio = self._recorder.stop()
             dictation_id = self._dictation_id
+            self._dictation_log.mark(dictation_id, "stream_lost")  # stop has a stall limit
+            audio = self._recorder.stop()
             self._dictation_log.mark(dictation_id, "capture_stopped")
             window_info = self._original_window
             self._report_no_input()

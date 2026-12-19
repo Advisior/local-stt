@@ -258,6 +258,10 @@ class HotkeyListener(MacInterceptMixin):
         """(event label, seconds) of the hotkey callback running now (#85 AC-5)."""
         return self._events.busy()
 
+    def received_at(self) -> Optional[float]:
+        """time.monotonic() at which the running hotkey event arrived (#85 AC-1)."""
+        return self._events.received_at()
+
     def _normalize_key(self, key) -> Optional[object]:
         """Normalize a key to a comparable form."""
         if hasattr(key, "char") and key.char:

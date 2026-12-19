@@ -4,7 +4,9 @@ Hotkey callbacks run one after another on a worker thread, so the listener
 thread never blocks. A full queue drops new events, except ``stop``: a
 dropped stop leaves a recording running with nobody holding the key, which
 looks like a hang. ``busy()`` tells a watchdog how long the current callback
-has been running, so a blocked worker can be logged as a stall.
+has been running, so a blocked worker can be logged as a stall. Each event
+keeps the time it arrived: ``received_at()`` gives it to the running callback,
+so time spent queued behind a blocked callback is not lost (#85 AC-1).
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ NEVER_DROPPED = frozenset({"stop"})
 
 _logger = logging.getLogger(__name__)
 
-_Item = Optional[tuple[str, Optional[Callable[[], None]]]]
+_Item = Optional[tuple[str, Optional[Callable[[], None]], float]]
 
 
 class HotkeyEventQueue:
@@ -30,7 +32,7 @@ class HotkeyEventQueue:
         self._queue: "queue.Queue[_Item]" = queue.Queue()
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
-        self._busy: Optional[tuple[str, float]] = None
+        self._busy: Optional[tuple[str, float, float]] = None  # label, started, received
 
     def ensure_running(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -46,15 +48,20 @@ class HotkeyEventQueue:
         if label not in NEVER_DROPPED and self._queue.qsize() >= self._max_pending:
             _logger.warning("Dropping hotkey event '%s'; queue full", label)
             return
-        self._queue.put_nowait((label, callback))
+        self._queue.put_nowait((label, callback, time.monotonic()))
 
     def busy(self) -> Optional[tuple[str, float]]:
         """(label, seconds) of the callback running now, or None when idle."""
         current = self._busy
         if current is None:
             return None
-        label, since = current
+        label, since, _received = current
         return label, time.monotonic() - since
+
+    def received_at(self) -> Optional[float]:
+        """time.monotonic() at which the running callback's event was queued."""
+        current = self._busy
+        return current[2] if current else None
 
     def stop(self) -> None:
         self._stop.set()
@@ -73,10 +80,10 @@ class HotkeyEventQueue:
                 continue
             if item is None:
                 return
-            label, callback = item
+            label, callback, received = item
             if not callback:
                 continue
-            self._busy = (label, time.monotonic())
+            self._busy = (label, time.monotonic(), received)
             try:
                 callback()
             except Exception:

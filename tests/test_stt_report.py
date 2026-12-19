@@ -137,3 +137,41 @@ class ReportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+_DL = "WARNING claude_stt.dictation_log"
+_AFTER_FIX_LOG = f"""\
+2026-12-21 10:00:00,000 {_DS}: Recording started
+2026-12-21 10:00:00,000 {_DS}: Dictation stage=hotkey_start id=dd44 dur_ms=0
+2026-12-21 10:00:03,000 {_DS}: Recording stopped (3.0s)
+2026-12-21 10:00:04,000 WARNING claude_stt.engines.mlx_engine: Repetitive output detected (likely CPU load), discarding transcription
+2026-12-21 10:00:04,000 {_DS}: Dictation stage=end id=dd44 outcome=repetitive total_ms=4000
+2026-12-21 10:01:00,000 {_DS}: Recording started
+2026-12-21 10:01:00,000 {_DS}: Dictation stage=hotkey_start id=ee55 dur_ms=0
+2026-12-21 10:01:33,000 {_DL}: stall stage=transcription id=ee55 running_ms=30000
+2026-12-21 10:01:34,000 {_DL}: stall stage=output id=ee55 running_ms=5000
+2026-12-21 10:01:40,000 {_DS}: Dictation stage=end id=ee55 outcome=inserted total_ms=40000
+2026-12-21 10:02:00,000 {_DS}: Recording started
+2026-12-21 10:02:00,000 {_DS}: Dictation stage=hotkey_start id=ff66 dur_ms=0
+2026-12-21 10:02:05,000 {_DS}: Dictation stage=end id=ff66 outcome=inserted total_ms=5000
+2026-12-21 10:03:00,000 {_DL}: stall stage=hotkey_worker id=- running_ms=2000
+"""
+
+
+class HangRateTests(unittest.TestCase):
+    def test_ac7_given_stalls_and_a_visible_repetitive_discard_when_reporting_then_hang_rate_counts_stalls_only(self):
+        """AC-7: given stage lines, when reporting, then stalled dictations count as hangs, a visible discard does not."""
+        stats = stt_report.analyse(
+            _AFTER_FIX_LOG.splitlines(), date(2026, 12, 21), date(2026, 12, 21)
+        )
+        self.assertEqual(stats.dictations, 3)
+        self.assertEqual(stats.counts["repetitive_discard"], 1)
+        self.assertEqual(stats.stalled_dictations, 2)  # ee55 once, plus the id-less worker stall
+        self.assertEqual(stats.hangs, 2)
+        self.assertIn("hang rate): 66.7 %", _run(_AFTER_FIX_LOG, "2026-12-21", "2026-12-21"))
+
+    def test_ac7_given_a_legacy_repetitive_discard_when_reporting_then_it_still_counts_as_silent(self):
+        """AC-7: given a repetitive discard outside any stage-tracked dictation, then it counts as silent."""
+        stats = stt_report.analyse(_LEGACY_LOG.splitlines(), date(2026, 12, 12), date(2026, 12, 18))
+        self.assertEqual(stats.counts["repetitive_discard"], 1)
+        self.assertEqual(stats.counts["repetitive_silent"], 1)

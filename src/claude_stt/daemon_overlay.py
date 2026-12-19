@@ -75,6 +75,8 @@ class OverlayMixin:
 
     def _on_recording_cancel(self) -> None:
         """Esc while recording (AC-8): drop the audio, no transcription, no history."""
+        if self._recording:  # before the lock and stop(), so a hang shows as a stall (#85)
+            self._dictation_log.mark(self._dictation_id, "cancel")
         with self._lock:
             if not self._recording:
                 return

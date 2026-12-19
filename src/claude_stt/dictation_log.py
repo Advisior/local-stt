@@ -24,6 +24,8 @@ RUNNING_AFTER = {
     "hotkey_start": "capture_start",
     "capture_started": "recording",
     "hotkey_stop": "capture_stop",
+    "cancel": "capture_stop",
+    "stream_lost": "capture_stop",
     "capture_stopped": "queue",
     "transcribe_start": "transcription",
     "transcribe_end": "output",
@@ -58,12 +60,16 @@ class DictationLog:
         self._open: dict[str, _Open] = {}
         self._worker_stalls: set[str] = set()
 
-    def begin(self) -> str:
-        """Open a dictation at the hotkey press and log its first stage."""
+    def begin(self, received_at: Optional[float] = None) -> str:
+        """Open a dictation and log its first stage.
+
+        ``received_at`` is when the hotkey event arrived (same clock); the
+        hotkey_start line then shows how long it waited for the worker.
+        """
         dictation_id = uuid.uuid4().hex[:8]
-        now = self._clock()
+        origin = self._clock() if received_at is None else received_at
         with self._lock:
-            self._open[dictation_id] = _Open(began=now, last_mark=now, running=None)
+            self._open[dictation_id] = _Open(began=origin, last_mark=origin, running=None)
         self.mark(dictation_id, "hotkey_start")
         return dictation_id
 

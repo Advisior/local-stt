@@ -10,6 +10,9 @@ from .sounds import play_sound
 # Overlay reasons for a dictation that ends without text (AC-3, AC-4).
 WAKEUP_HINT = "HINT Discarded: mic was waking up. Try again."
 REPETITIVE_HINT = "HINT Discarded: repeated words. Try again."
+TOO_SHORT_HINT = "HINT Discarded: recording too short. Try again."
+TOO_QUIET_HINT = "HINT Discarded: too quiet. Check the microphone."
+NO_SPEECH_HINT = "HINT No speech detected. Try again."
 STALL_CHECK_SECONDS = 0.25
 
 
@@ -36,6 +39,11 @@ class DictationStagesMixin:
 
         self._stall_thread = threading.Thread(target=watch, name="claude-stt-stalls", daemon=True)
         self._stall_thread.start()
+
+    def _hotkey_received_at(self) -> Optional[float]:
+        """Arrival time of the hotkey event being handled, None outside one (AC-1)."""
+        received = self._hotkey.received_at() if self._hotkey else None
+        return received if isinstance(received, float) else None
 
     def _discard(self, dictation_id: Optional[str], outcome: str, hint: str) -> None:
         """End a dictation without text and show the reason (AC-3, AC-4)."""

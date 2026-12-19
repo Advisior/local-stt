@@ -64,19 +64,25 @@ _PICKUP = {"transcribing", "wakeup_restart", "wakeup_discard", "too_quiet"}
 _TRANSCRIPTION_END = {"transcribed", "no_speech", "repetitive_discard", "transcription_failed"}
 # A dictation the user sees nothing for.
 _DROPS = ("hotkey_drop_start", "hotkey_drop_stop", "hotkey_drop_other", "transcription_drop")
-_SILENT = ("wakeup_restart", "too_short_restart", "repetitive_discard") + _DROPS
+# A repetitive discard was silent until #85 AC-4; one inside a stage-tracked
+# dictation shows its reason in the overlay and is counted as repetitive_silent
+# only without one.
+_SILENT = ("wakeup_restart", "too_short_restart", "repetitive_silent") + _DROPS
 _AUTO_RESTARTS = ("wakeup_restart", "too_short_restart")
 
 # Stage line name -> the interval its dur_ms measures (#85 AC-1).
 _STAGE_INTERVAL = {
+    "hotkey_start": "hotkey_wait",
     "capture_started": "capture_start",
     "hotkey_stop": "recording",
+    "cancel": "recording",
+    "stream_lost": "recording",
     "capture_stopped": "capture_stop",
     "transcribe_start": "queue",
     "transcribe_end": "transcription",
     "output_done": "output",
 }
-_STAGE_ORDER = ("capture_start", "recording", "capture_stop", "queue", "transcription", "output")
+_STAGE_ORDER = ("hotkey_wait", "capture_start", "recording", "capture_stop", "queue", "transcription", "output")
 
 
 @dataclass
@@ -88,6 +94,7 @@ class Stats:
     stalls: dict = field(default_factory=dict)
     outcomes: dict = field(default_factory=dict)
     unfinished: int = 0
+    stalled_dictations: int = 0
 
     @property
     def dictations(self) -> int:
@@ -98,6 +105,11 @@ class Stats:
     @property
     def silent_events(self) -> int:
         return sum(self.counts[name] for name in _SILENT)
+
+    @property
+    def hangs(self) -> int:
+        """Dictations the user saw nothing for, or that stalled in a stage."""
+        return self.silent_events + self.stalled_dictations
 
 
 def percentile(values: list[int], pct: int) -> Optional[int]:
@@ -124,6 +136,8 @@ def analyse(lines: Iterable[str], since: date, until: date) -> Stats:
     stalls: Counter = Counter()
     outcomes: Counter = Counter()
     open_ids: set[str] = set()
+    stalled_ids: set[str] = set()
+    idless_stalls = 0
 
     for line in lines:
         parsed = _LINE.match(line)
@@ -152,7 +166,13 @@ def analyse(lines: Iterable[str], since: date, until: date) -> Stats:
         if event == "stall":
             stalls[match.group(1)] += 1
             stats.per_day[day]["stall"] += 1
+            if match.group(2) == "-":
+                idless_stalls += 1
+            else:
+                stalled_ids.add(match.group(2))
             continue
+        if event == "repetitive_discard" and not open_ids:
+            stats.counts["repetitive_silent"] += 1
 
         stats.counts[event] += 1
         stats.per_day[day][event] += 1
@@ -173,6 +193,7 @@ def analyse(lines: Iterable[str], since: date, until: date) -> Stats:
     stats.stalls = dict(stalls)
     stats.outcomes = dict(outcomes)
     stats.unfinished = len(open_ids)
+    stats.stalled_dictations = len(stalled_ids) + idless_stalls
     return stats
 
 
@@ -201,7 +222,7 @@ def _latency_rows(title: str, samples: dict) -> list[str]:
 def render(stats: Stats, since: date, until: date) -> str:
     c = stats.counts
     dictations = stats.dictations
-    rate = f"{stats.silent_events / dictations * 100:.1f} %" if dictations else "-"
+    rate = f"{stats.hangs / dictations * 100:.1f} %" if dictations else "-"
     lines = [
         f"Local-STT report {since.isoformat()} to {until.isoformat()}",
         f"dictations: {dictations} (recordings started {c['recording_started']}, "
@@ -210,7 +231,7 @@ def render(stats: Stats, since: date, until: date) -> str:
         f"silent restarts: mic wakeup {c['wakeup_restart']}, too short {c['too_short_restart']}",
         f"visible discards: mic wakeup {c['wakeup_discard']}, too short {c['too_short']}, "
         f"too quiet {c['too_quiet']}, no speech {c['no_speech']}",
-        f"repetitive discards: {c['repetitive_discard']}",
+        f"repetitive discards: {c['repetitive_discard']} (silent {c['repetitive_silent']})",
         f"drops: hotkey start {c['hotkey_drop_start']}, hotkey stop {c['hotkey_drop_stop']}, "
         f"other hotkey {c['hotkey_drop_other']}, transcription {c['transcription_drop']}",
         f"failures: output {c['output_failed']}, transcription {c['transcription_failed']}, "
@@ -218,7 +239,8 @@ def render(stats: Stats, since: date, until: date) -> str:
         "stalls: " + (", ".join(f"{k} {v}" for k, v in sorted(stats.stalls.items())) or "0"),
         "outcomes: " + (", ".join(f"{k} {v}" for k, v in sorted(stats.outcomes.items())) or "-"),
         f"dictations without end line: {stats.unfinished}",
-        f"silent events per dictation (hang rate): {rate}",
+        f"stalled dictations: {stats.stalled_dictations}",
+        f"silent or stalled per dictation (hang rate): {rate}",
         "",
     ]
     lines += _latency_rows("latency ms, derived from timestamps", stats.derived)

@@ -19,7 +19,10 @@ from .engine_factory import build_engine
 from .prompt import PromptRefresher
 from .formatter import fix_transcription_errors, format_paragraphs
 from .engines import STTEngine
-from .daemon_stages import REPETITIVE_HINT, WAKEUP_HINT, DictationStagesMixin, dictation_id_of
+from .daemon_stages import (
+    NO_SPEECH_HINT, REPETITIVE_HINT, TOO_QUIET_HINT, TOO_SHORT_HINT, WAKEUP_HINT,
+    DictationStagesMixin, dictation_id_of,
+)
 from .dictation_log import DictationLog
 from .errors import EngineError, HotkeyError, RecorderError, RepetitiveOutputError
 from .hotkey import HotkeyListener
@@ -188,8 +191,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
                 "Skipping: audio too quiet (%.1f dB < %.1f dB threshold)",
                 db, self.config.min_audio_db,
             )
-            self._overlay_send("CANCEL")
-            self._dictation_log.end(dictation_id, "too_quiet")
+            self._discard(dictation_id, "too_quiet", TOO_QUIET_HINT)
             return
 
         self._logger.info("Transcribing audio (%d samples, %.1f dB)...", len(audio), db)
@@ -210,10 +212,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
         text = text.strip()
         if not text:
             self._logger.info("No speech detected")
-            if self.config.sound_effects:
-                play_sound("warning")
-            self._overlay_send("CANCEL")
-            self._dictation_log.end(dictation_id, "no_speech")
+            self._discard(dictation_id, "no_speech", NO_SPEECH_HINT)
             return
 
         text = fix_transcription_errors(text, self.config.corrections)
@@ -299,7 +298,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
             self._last_start_attempt = now
 
             self._recording = True
-            self._dictation_id = self._dictation_log.begin()
+            self._dictation_id = self._dictation_log.begin(self._hotkey_received_at())
             # Play start sound BEFORE muting so it's audible
             if self.config.sound_effects:
                 play_sound("start")
@@ -339,12 +338,13 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
 
             if elapsed < self.config.min_recording_seconds:
                 self._logger.info(
-                    "Skipping: recording too short (%.1fs < %.1fs threshold) — auto-restarting",
+                    "Skipping: recording too short (%.1fs < %.1fs threshold) — dictation discarded",
                     elapsed, self.config.min_recording_seconds,
                 )
-                self._overlay_send("CANCEL")
-                self._dictation_log.end(dictation_id, "too_short")
-                threading.Timer(0.3, self._on_recording_start).start()
+                # Used to restart silently, which looked like a hang (#85).
+                if self._recorder:
+                    self._recorder.stop()
+                self._discard(dictation_id, "too_short", TOO_SHORT_HINT)
                 return
 
             # Stop recording
