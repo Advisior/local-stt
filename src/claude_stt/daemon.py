@@ -483,6 +483,9 @@ def setup_logging(level: str) -> None:
         level=level.upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    from .hotkey_darwin import configure_trace
+
+    configure_trace()
 
 
 def main(argv: Optional[list[str]] = None) -> int:
