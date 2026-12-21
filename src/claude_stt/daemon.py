@@ -485,7 +485,13 @@ def setup_logging(level: str) -> None:
     )
     from .hotkey_darwin import configure_trace
 
-    configure_trace()
+    try:
+        from .config import Config
+
+        if configure_trace(str(Config.get_config_dir())):
+            logging.getLogger(__name__).info("Hotkey raw trace enabled (#90)")
+    except Exception:  # never block daemon start on a debug switch
+        logging.getLogger(__name__).debug("Hotkey trace switch unreadable", exc_info=True)
 
 
 def main(argv: Optional[list[str]] = None) -> int:

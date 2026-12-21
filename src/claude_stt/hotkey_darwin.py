@@ -5,7 +5,8 @@ import os
 import time
 
 # Raw event trace for #90 (first push-to-talk press after idle released early).
-# Off unless CLAUDE_STT_HOTKEY_TRACE is set; logs only hotkey keycodes and
+# Off unless CLAUDE_STT_HOTKEY_TRACE is set or the file "hotkey-trace" exists in
+# the config dir (the menu bar app does not pass shell env); logs only hotkey keycodes and
 # non-key event types (tap disabled, media keys), never other keys.
 TRACE_LOGGER = "claude_stt.hotkey.raw"
 TRACE_ENV = "CLAUDE_STT_HOTKEY_TRACE"
@@ -15,10 +16,16 @@ _KEY_DOWN, _KEY_UP, _FLAGS_CHANGED = 10, 11, 12
 _TAP_DISABLED = {0xFFFFFFFE: "tap_disabled_by_timeout", 0xFFFFFFFF: "tap_disabled_by_user_input"}
 
 
-def configure_trace() -> None:
-    """Enable the raw hotkey trace at debug level when the env var is set."""
-    if os.environ.get(TRACE_ENV):
+TRACE_FLAG_FILE = "hotkey-trace"
+
+
+def configure_trace(config_dir=None) -> bool:
+    """Enable the raw hotkey trace at debug level when switched on."""
+    flag = config_dir is not None and os.path.exists(os.path.join(config_dir, TRACE_FLAG_FILE))
+    if os.environ.get(TRACE_ENV) or flag:
         _raw.setLevel(logging.DEBUG)
+        return True
+    return False
 
 # macOS device-dependent modifier flag bits (NX_DEVICE*KEYMASK) by virtual
 # keycode. The generic masks cannot tell left from right while the other side
