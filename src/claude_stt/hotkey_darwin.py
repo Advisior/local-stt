@@ -11,6 +11,7 @@ import time
 TRACE_LOGGER = "claude_stt.hotkey.raw"
 TRACE_ENV = "CLAUDE_STT_HOTKEY_TRACE"
 _raw = logging.getLogger(TRACE_LOGGER)
+_raw.setLevel(logging.INFO)  # never inherit DEBUG from --log-level; only the switch turns it on
 
 _KEY_DOWN, _KEY_UP, _FLAGS_CHANGED = 10, 11, 12
 _TAP_DISABLED = {0xFFFFFFFE: "tap_disabled_by_timeout", 0xFFFFFFFF: "tap_disabled_by_user_input"}
@@ -25,6 +26,7 @@ def configure_trace(config_dir=None) -> bool:
     if os.environ.get(TRACE_ENV) or flag:
         _raw.setLevel(logging.DEBUG)
         return True
+    _raw.setLevel(logging.INFO)
     return False
 
 # macOS device-dependent modifier flag bits (NX_DEVICE*KEYMASK) by virtual
