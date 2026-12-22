@@ -1,5 +1,34 @@
 """macOS key event intercept for HotkeyListener: swallow a triggered hotkey's keys."""
 
+import logging
+import os
+import time
+
+# Raw event trace for #90 (first push-to-talk press after idle released early).
+# Off unless CLAUDE_STT_HOTKEY_TRACE is set or the file "hotkey-trace" exists in
+# the config dir (the menu bar app does not pass shell env); logs only hotkey keycodes and
+# non-key event types (tap disabled, media keys), never other keys.
+TRACE_LOGGER = "claude_stt.hotkey.raw"
+TRACE_ENV = "CLAUDE_STT_HOTKEY_TRACE"
+_raw = logging.getLogger(TRACE_LOGGER)
+_raw.setLevel(logging.INFO)  # never inherit DEBUG from --log-level; only the switch turns it on
+
+_KEY_DOWN, _KEY_UP, _FLAGS_CHANGED = 10, 11, 12
+_TAP_DISABLED = {0xFFFFFFFE: "tap_disabled_by_timeout", 0xFFFFFFFF: "tap_disabled_by_user_input"}
+
+
+TRACE_FLAG_FILE = "hotkey-trace"
+
+
+def configure_trace(config_dir=None) -> bool:
+    """Enable the raw hotkey trace at debug level when switched on."""
+    flag = config_dir is not None and os.path.exists(os.path.join(config_dir, TRACE_FLAG_FILE))
+    if os.environ.get(TRACE_ENV) or flag:
+        _raw.setLevel(logging.DEBUG)
+        return True
+    _raw.setLevel(logging.INFO)
+    return False
+
 # macOS device-dependent modifier flag bits (NX_DEVICE*KEYMASK) by virtual
 # keycode. The generic masks cannot tell left from right while the other side
 # is held, so a flagsChanged event is classified with these.
@@ -40,8 +69,15 @@ class MacInterceptMixin:
             for is_press, key in pending:  # injected by another process
                 (self._handle_press if is_press else self._handle_release)(key)
 
+            if event_type in _TAP_DISABLED:
+                self._trace_other(event_type, event)
+                return event
+            if event_type not in (_KEY_DOWN, _KEY_UP, _FLAGS_CHANGED):
+                self._trace_other(event_type, event)
             vk = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode)
             is_repeat = CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) != 0
+            if _raw.isEnabledFor(logging.DEBUG) and any(vk in b.vks for b in self._bindings):
+                self._trace_key(event_type, event, vk, is_repeat, source_pid)
             is_key_down = event_type == kCGEventKeyDown
             if event_type == kCGEventFlagsChanged:
                 is_key_down = self._modifier_is_down(event, vk)
@@ -55,6 +91,33 @@ class MacInterceptMixin:
         except Exception:
             self._logger.exception("Intercept error")
         return event
+
+    def _trace_key(self, event_type, event, vk: int, is_repeat: bool, source_pid: int) -> None:
+        """Debug trace of one hotkey event: type, keycode, repeat, physical state."""
+        try:
+            from Quartz import (
+                CGEventGetTimestamp,
+                CGEventSourceKeyState,
+                kCGEventSourceStateHIDSystemState,
+            )
+
+            held = bool(CGEventSourceKeyState(kCGEventSourceStateHIDSystemState, vk))
+            event_ns = CGEventGetTimestamp(event)
+        except Exception as exc:  # trace only, never break the intercept
+            held, event_ns = None, type(exc).__name__
+        _raw.debug(
+            "hotkey_raw type=%s vk=%d repeat=%d src_pid=%d hid_down=%s event_ts=%s mono=%.3f",
+            {_KEY_DOWN: "down", _KEY_UP: "up", _FLAGS_CHANGED: "flags"}.get(event_type, event_type),
+            vk, int(is_repeat), source_pid, held, event_ns, time.monotonic(),
+        )
+
+    def _trace_other(self, event_type, event) -> None:
+        """Log tap-disabled and other non-key events (at info: they are rare and matter)."""
+        name = _TAP_DISABLED.get(event_type)
+        if name:
+            self._logger.warning("Hotkey event tap: %s", name)
+        elif _raw.isEnabledFor(logging.DEBUG):
+            _raw.debug("hotkey_raw type=%s mono=%.3f", event_type, time.monotonic())
 
     def _modifier_is_down(self, event, vk: int) -> bool:
         """Press or release of a flagsChanged event, from the key's own flag bit.
