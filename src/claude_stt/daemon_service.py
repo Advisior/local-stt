@@ -300,6 +300,9 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
                 return
             self._last_start_attempt = now
 
+            # Before _recording: the main loop's max time check reads both
+            # without the lock and must never see the previous start time (#90).
+            self._record_start_time = now
             self._recording = True
             self._dictation_id = self._dictation_log.begin(self._hotkey_received_at())
             # Play start sound BEFORE muting so it's audible
@@ -307,7 +310,7 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
                 play_sound("start")
             if self.config.mute_on_record:
                 self._mute_system_audio()
-            self._record_start_time = time.time()
+            self._record_start_time = time.time()  # measure from after the start sound
 
             # Capture the active window
             self._original_window = get_active_window()
@@ -396,6 +399,9 @@ class STTDaemon(OverlayMixin, UndoHotkeyMixin, AudioRecoveryMixin, DictationStag
                 play_sound("warning")
 
         if elapsed >= max_seconds:
+            self._logger.info(
+                "Recording stop reason=max_time elapsed=%.0fs max=%ds", elapsed, max_seconds
+            )
             self._on_recording_stop()
 
     def run(self):
