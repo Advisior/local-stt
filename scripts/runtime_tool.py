@@ -9,7 +9,7 @@ standard library only.
       that shebang with a /bin/sh trampoline that runs the python3 next to the
       script, so the runtime keeps working wherever install.sh unpacks it.
 
-  check-macos-tags SITE_PACKAGES --max 13.0
+  check-macos-tags SITE_PACKAGES --max 14.0
       Fail if any installed wheel only runs on a macOS newer than --max or on
       something other than arm64. The runtime is built on a newer runner than
       the oldest macOS the app supports.
