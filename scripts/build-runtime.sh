@@ -8,7 +8,7 @@
 # 1. Download the pinned python-build-standalone CPython and refuse it unless
 #    its SHA-256 matches scripts/runtime/python-build-standalone.env.
 # 2. Install the hash-locked dependencies (scripts/runtime/requirements.txt)
-#    as macOS 13 arm64 wheels, then the local-stt wheel built from this
+#    as macOS 14 arm64 wheels, then the local-stt wheel built from this
 #    checkout.
 # 3. Make console scripts relocatable, move the runtime to another directory
 #    and check that it still imports everything.
@@ -23,8 +23,8 @@ PIN_FILE="$RUNTIME_DIR/python-build-standalone.env"
 DIST_DIR="$PROJECT_DIR/dist"
 STAGE_DIR="$DIST_DIR/runtime"
 PBS_BASE_URL="https://github.com/astral-sh/python-build-standalone/releases/download"
-# Oldest macOS the menu bar app supports (Package.swift: .macOS(.v13)).
-MACOS_MIN="13.0"
+# Oldest macOS the menu bar app supports (Package.swift: .macOS(.v14)).
+MACOS_MIN="14.0"
 # GitHub refuses release assets of 2 GiB or more.
 MAX_ASSET_BYTES=2147483647
 
@@ -105,7 +105,7 @@ PIP=(-I -m pip --disable-pip-version-check --no-input)
 wheels=("$WORK_DIR"/wheels/local_stt-"$VERSION"-*.whl)
 [[ -f "${wheels[0]}" ]] || die "building the local-stt $VERSION wheel failed"
 
-# 2b. Dependencies as macOS 13 arm64 wheels: pip on the runner would otherwise
+# 2b. Dependencies as macOS 14 arm64 wheels: pip on the runner would otherwise
 # pick wheels for the runner's newer macOS (mlx ships one per macOS release).
 mac_platform="macosx_${MACOS_MIN/./_}_arm64"
 "$PY" "${PIP[@]}" install --require-hashes --only-binary :all: \

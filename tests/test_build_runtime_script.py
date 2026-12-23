@@ -160,7 +160,7 @@ class BuildRuntimeScriptTests(unittest.TestCase):
             "FAKE_PBS_TARBALL": str(self.tarball),
             "FAKE_VERSION": _VERSION,
             "FAKE_PY_VERSION": _PY_VERSION,
-            "FAKE_WHEEL_TAG": "cp312-cp312-macosx_13_0_arm64",
+            "FAKE_WHEEL_TAG": "cp312-cp312-macosx_14_0_arm64",
         }
 
     def write_pins(self, sha, release=_RELEASE, py=_PY_VERSION, asset=_ASSET):
@@ -212,7 +212,7 @@ class BuildRuntimeScriptTests(unittest.TestCase):
         self.assertEqual(self.out(_OUT + ".sha256").read_text(), f"{digest}  {_OUT}\n")
         self.assertEqual(list(self.tmpdir.iterdir()), [], "work dir left behind")
 
-    def test_pip_installs_only_hash_locked_macos13_wheels(self):
+    def test_pip_installs_only_hash_locked_macos14_wheels(self):
         result = self.run_build()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         pip = [line for line in self.logged("python") if " -m pip " in line]
@@ -224,7 +224,7 @@ class BuildRuntimeScriptTests(unittest.TestCase):
         self.assertIn("--no-deps --no-build-isolation --no-index", wheel[0])
         deps = [line for line in pip if "runtime/requirements.txt" in line]
         self.assertEqual(len(deps), 1)
-        for flag in ("--require-hashes", "--only-binary :all:", "--platform macosx_13_0_arm64",
+        for flag in ("--require-hashes", "--only-binary :all:", "--platform macosx_14_0_arm64",
                      "--implementation cp", "--python-version 3.12", "--abi cp312",
                      "--target "):
             self.assertIn(flag, deps[0])
